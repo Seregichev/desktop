@@ -37,6 +37,9 @@ public:
     /** If remotely deleted files are needed to move to trash */
     bool _moveFilesToTrash = false;
 
+    /** Quiet period for uploading local changes. Zero disables the delay. */
+    int _uploadDelaySeconds = 0;
+
     /** Create a virtual file for new files instead of downloading. May not be null */
     QSharedPointer<Vfs> _vfs;
 

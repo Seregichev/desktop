@@ -101,6 +101,34 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
     }
 
+    void testServerEditDuringDeferredUpload()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._uploadDelaySeconds = 3;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().setContents("A/a1", 'L');
+        QVERIFY(fakeFolder.syncOnce());
+
+        fakeFolder.remoteModifier().setContents("A/a1", 'R');
+        QVERIFY(fakeFolder.syncOnce());
+        auto remote = fakeFolder.currentRemoteState();
+        auto local = fakeFolder.currentLocalState();
+        QCOMPARE(remote.find("A/a1")->contentChar, 'R');
+        QCOMPARE(local.find("A/a1")->contentChar, 'L');
+        QVERIFY(findConflicts(local.children["A"]).isEmpty());
+
+        QTest::qSleep(3100);
+        QVERIFY(fakeFolder.syncOnce());
+        local = fakeFolder.currentLocalState();
+        const auto conflicts = findConflicts(local.children["A"]);
+        QCOMPARE(conflicts.size(), 1);
+        QCOMPARE(local.find("A/a1")->contentChar, 'R');
+        QCOMPARE(local.find(conflicts.constFirst())->contentChar, 'L');
+        remote = fakeFolder.currentRemoteState();
+        QCOMPARE(remote.find("A/a1")->contentChar, 'R');
+    }
+
     void testUploadAfterDownload()
     {
         FakeFolder fakeFolder{ FileInfo::A12_B12_C12_S12() };

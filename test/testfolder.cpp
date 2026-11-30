@@ -7,8 +7,9 @@
  * any purpose.
  */
 
-#include <QtTest>
+#include <QSettings>
 #include <QTemporaryDir>
+#include <QtTest>
 
 #include "accountstate.h"
 #include "common/vfs.h"
@@ -49,6 +50,37 @@ private Q_SLOTS:
         QVERIFY(!FolderDefinition::localPathsMatch(composedPath, decomposedPath.toLower()));
     }
 #endif
+
+    void testUploadDelayFolderSettings()
+    {
+        const QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto configPath = directory.filePath(QStringLiteral("folders.ini"));
+
+        {
+            QSettings settings(configPath, QSettings::IniFormat);
+            settings.beginGroup(QStringLiteral("first"));
+            FolderDefinition definition;
+            definition.localPath = directory.path();
+            definition.uploadDelayMinutes = 1440;
+            FolderDefinition::save(settings, definition);
+            settings.endGroup();
+            settings.beginGroup(QStringLiteral("legacy"));
+            settings.setValue(QStringLiteral("localPath"), directory.path());
+            settings.sync();
+            QCOMPARE(settings.status(), QSettings::NoError);
+        }
+
+        QSettings settings(configPath, QSettings::IniFormat);
+        settings.beginGroup(QStringLiteral("first"));
+        FolderDefinition restored;
+        QVERIFY(FolderDefinition::load(settings, QStringLiteral("first"), &restored));
+        QCOMPARE(restored.uploadDelayMinutes, 1440);
+        settings.endGroup();
+        settings.beginGroup(QStringLiteral("legacy"));
+        QVERIFY(FolderDefinition::load(settings, QStringLiteral("legacy"), &restored));
+        QCOMPARE(restored.uploadDelayMinutes, 0);
+    }
 
     void test_sidebarDisplayName()
     {

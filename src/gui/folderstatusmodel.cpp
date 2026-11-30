@@ -10,6 +10,7 @@
 #include "common/utility.h"
 #include "folderman.h"
 #include "folderstatusdelegate.h"
+#include "syncengine.h"
 #include <account.h>
 #include <theme.h>
 
@@ -258,10 +259,15 @@ QVariant FolderStatusModel::data(const QModelIndex &index, int role) const
 #endif
         return errors;
     }
-    case FolderStatusDelegate::FolderInfoMsg:
+    case FolderStatusDelegate::FolderInfoMsg: {
+        const auto pending = folder->syncEngine().deferredUploadPaths();
+        if (!pending.isEmpty()) {
+            return QStringList{tr("Waiting to upload: %n file(s)", nullptr, pending.size())};
+        }
         return folder->virtualFilesEnabled() && folder->vfs().mode() != Vfs::Mode::WindowsCfApi
             ? QStringList(tr("Virtual file support is enabled."))
             : QStringList();
+    }
     case FolderStatusDelegate::HeaderRole:
         return folder->shortGuiRemotePathOrAppName();
     case FolderStatusDelegate::FolderAliasRole:
@@ -286,6 +292,14 @@ QVariant FolderStatusModel::data(const QModelIndex &index, int role) const
             : tr("Signed out");
         toolTip += "\n";
         toolTip += folderInfo._folder->path();
+        const auto pending = folder->syncEngine().deferredUploadPaths();
+        if (!pending.isEmpty()) {
+            toolTip += QStringLiteral("\n") + tr("Waiting to upload: %n file(s)", nullptr, pending.size());
+            const auto visible = qMin(qsizetype(20), pending.size());
+            for (qsizetype i = 0; i < visible; ++i) {
+                toolTip += QStringLiteral("\n") + pending[i];
+            }
+        }
         return toolTip;
     }
     case FolderStatusDelegate::FolderStatusIconRole: {

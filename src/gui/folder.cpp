@@ -99,6 +99,10 @@ Folder::Folder(const FolderDefinition &definition,
     connect(_engine.data(), &SyncEngine::rootEtag, this, &Folder::etagRetrievedFromSyncEngine);
     connect(_engine.data(), &SyncEngine::rootFileIdReceived, this, &Folder::rootFileIdReceivedFromSyncEngine);
 
+    connect(_engine.data(), &SyncEngine::deferredUploadSyncRequested, this, [this] {
+        slotNextSyncFullLocalDiscovery();
+        scheduleThisFolderSoon();
+    });
     connect(_engine.data(), &SyncEngine::started, this, &Folder::slotSyncStarted, Qt::QueuedConnection);
     connect(_engine.data(), &SyncEngine::finished, this, &Folder::slotSyncFinished, Qt::QueuedConnection);
 
@@ -312,6 +316,21 @@ bool Folder::ignoreHiddenFiles()
 void Folder::setIgnoreHiddenFiles(bool ignore)
 {
     _definition.ignoreHiddenFiles = ignore;
+}
+
+void Folder::setUploadDelayMinutes(int minutes)
+{
+    minutes = qBound(0, minutes, 1440);
+    if (_definition.uploadDelayMinutes == minutes) {
+        return;
+    }
+    _definition.uploadDelayMinutes = minutes;
+    saveToSettings();
+    if (!isSyncRunning()) {
+        syncEngine().setSyncOptions(initializeSyncOptions());
+    }
+    Q_EMIT syncStateChange();
+    scheduleThisFolderSoon();
 }
 
 QString Folder::cleanPath() const
@@ -1282,6 +1301,7 @@ SyncOptions Folder::initializeSyncOptions() const
     opt._confirmExternalStorage = cfgFile.confirmExternalStorage();
     opt._moveFilesToTrash = cfgFile.moveToTrash();
     opt._vfs = _vfs;
+    opt._uploadDelaySeconds = _definition.uploadDelayMinutes * 60;
 
     const auto capsMaxConcurrentChunkUploads = account->capabilities().maxConcurrentChunkUploads();
     opt._parallelNetworkJobs = capsMaxConcurrentChunkUploads > 0
@@ -1928,6 +1948,7 @@ void FolderDefinition::save(QSettings &settings, const FolderDefinition &folder)
     settings.setValue(QLatin1String("targetPath"), folder.targetPath);
     settings.setValue(QLatin1String("paused"), folder.paused);
     settings.setValue(QLatin1String("ignoreHiddenFiles"), folder.ignoreHiddenFiles);
+    settings.setValue(QStringLiteral("uploadDelayMinutes"), folder.uploadDelayMinutes);
 
     settings.setValue(QStringLiteral("virtualFilesMode"), Vfs::modeToString(folder.virtualFilesMode));
 
@@ -1962,6 +1983,7 @@ bool FolderDefinition::load(QSettings &settings, const QString &alias,
     folder->targetPath = settings.value(QLatin1String("targetPath")).toString();
     folder->paused = settings.value(QLatin1String("paused")).toBool();
     folder->ignoreHiddenFiles = settings.value(QLatin1String("ignoreHiddenFiles"), QVariant(true)).toBool();
+    folder->uploadDelayMinutes = qBound(0, settings.value(QStringLiteral("uploadDelayMinutes")).toInt(), 1440);
     folder->navigationPaneClsid = settings.value(QLatin1String("navigationPaneClsid")).toUuid();
 
     folder->virtualFilesMode = Vfs::Off;

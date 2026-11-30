@@ -1314,8 +1314,20 @@ FakeFolder::FakeFolder(const FileInfo &fileTemplate, const OCC::Optional<FileInf
     _account->setServerVersion(_serverVersion);
     _fakeQnam->setServerVersion(_serverVersion);
 
+    createSyncEngine(OCC::SyncOptions{});
+
+    if (performInitialSync) {
+        // A new folder will update the local file state database on first sync.
+        // To have a state matching what users will encounter, we have to a sync
+        // using an identical local/remote file tree first.
+        ENFORCE(syncOnce());
+    }
+}
+
+void FakeFolder::createSyncEngine(OCC::SyncOptions options)
+{
     _journalDb = std::make_unique<OCC::SyncJournalDb>(localPath() + QStringLiteral(".sync_test.db"));
-    _syncEngine = std::make_unique<OCC::SyncEngine>(_account, localPath(), OCC::SyncOptions{}, _remotePath, _journalDb.get());
+    _syncEngine = std::make_unique<OCC::SyncEngine>(_account, localPath(), options, _remotePath, _journalDb.get());
     // Ignore temporary files from the download. (This is in the default exclude list, but we don't load it)
     _syncEngine->excludedFiles().addManualExclude(u".~lock.*#"_s);
     _syncEngine->excludedFiles().addManualExclude(QStringLiteral("]*.~*"));
@@ -1329,13 +1341,15 @@ FakeFolder::FakeFolder(const FileInfo &fileTemplate, const OCC::Optional<FileInf
 
     // Ensure we have a valid VfsOff instance "running"
     switchToVfs(_syncEngine->syncOptions()._vfs);
+}
 
-    if (performInitialSync) {
-        // A new folder will update the local file state database on first sync.
-        // To have a state matching what users will encounter, we have to a sync
-        // using an identical local/remote file tree first.
-        ENFORCE(syncOnce());
-    }
+void FakeFolder::restartSyncEngine()
+{
+    OCC::SyncOptions options;
+    options._uploadDelaySeconds = _syncEngine->syncOptions()._uploadDelaySeconds;
+    _syncEngine.reset();
+    _journalDb.reset();
+    createSyncEngine(options);
 }
 
 void FakeFolder::switchToVfs(QSharedPointer<OCC::Vfs> vfs)

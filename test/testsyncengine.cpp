@@ -137,8 +137,9 @@ private Q_SLOTS:
     {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         const auto remoteBefore = fakeFolder.currentRemoteState();
-        qputenv("NEXTCLOUD_DEFER_UPLOAD_ROOT", fakeFolder.localPath().toUtf8());
-        qputenv("NEXTCLOUD_DEFER_UPLOAD_SECONDS", "3");
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._uploadDelaySeconds = 3;
+        fakeFolder.syncEngine().setSyncOptions(options);
         fakeFolder.localModifier().insert("A/deferred.txt");
         fakeFolder.localModifier().insert("A/neighbor.txt");
         fakeFolder.localModifier().insert("A/removed.txt");
@@ -153,14 +154,30 @@ private Q_SLOTS:
         auto remoteAfterFirstDeadline = fakeFolder.currentRemoteState();
         QTest::qSleep(1700);
         fakeFolder.syncOnce();
-        qunsetenv("NEXTCLOUD_DEFER_UPLOAD_SECONDS");
-        qunsetenv("NEXTCLOUD_DEFER_UPLOAD_ROOT");
-
         QCOMPARE(remoteWhileWaiting, remoteBefore);
         QVERIFY(remoteAfterFirstDeadline.find("A/neighbor.txt"));
         QVERIFY(!remoteAfterFirstDeadline.find("A/deferred.txt"));
         QVERIFY(!remoteAfterFirstDeadline.find("A/removed.txt"));
         QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
+    }
+
+    void testDeferredUploadSurvivesEngineRestart()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        auto options = fakeFolder.syncEngine().syncOptions();
+        options._uploadDelaySeconds = 2;
+        fakeFolder.syncEngine().setSyncOptions(options);
+        fakeFolder.localModifier().insert("A/deferred.txt");
+        QVERIFY(fakeFolder.syncOnce());
+        QCOMPARE(fakeFolder.syncEngine().deferredUploadPaths(), QStringList{QStringLiteral("A/deferred.txt")});
+        QVERIFY(!fakeFolder.currentRemoteState().find("A/deferred.txt"));
+
+        fakeFolder.restartSyncEngine();
+        QCOMPARE(fakeFolder.syncEngine().deferredUploadPaths(), QStringList{QStringLiteral("A/deferred.txt")});
+        QTest::qSleep(2100);
+        QVERIFY(fakeFolder.syncOnce());
+        QVERIFY(fakeFolder.currentRemoteState().find("A/deferred.txt"));
+        QVERIFY(fakeFolder.syncEngine().deferredUploadPaths().isEmpty());
     }
 
     void testDirDownload() {

@@ -60,6 +60,7 @@ public:
     bool paused = false;
     /// whether the folder syncs hidden files
     bool ignoreHiddenFiles = false;
+    int uploadDelayMinutes = 0;
     /// Which virtual files setting the folder uses
     Vfs::Mode virtualFilesMode = Vfs::Off;
     /// The CLSID where this folder appears in registry for the Explorer navigation pane entry.
@@ -241,6 +242,11 @@ public:
       * folder definition
       */
     [[nodiscard]] bool ignoreHiddenFiles();
+    [[nodiscard]] int uploadDelayMinutes() const
+    {
+        return _definition.uploadDelayMinutes;
+    }
+    void setUploadDelayMinutes(int minutes);
     void setIgnoreHiddenFiles(bool ignore);
 
     // Used by the Socket API

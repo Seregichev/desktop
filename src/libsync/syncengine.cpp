@@ -103,6 +103,14 @@ SyncEngine::SyncEngine(AccountPtr account,
 
     _syncFileStatusTracker.reset(new SyncFileStatusTracker(this));
 
+    _deferredUploadTimer.setSingleShot(true);
+    _deferredUploadTimer.setTimerType(Qt::PreciseTimer);
+    connect(&_deferredUploadTimer, &QTimer::timeout, this, [this] {
+        if (_syncOptions._uploadDelaySeconds > 0) {
+            Q_EMIT deferredUploadSyncRequested();
+        }
+    });
+
     _clearTouchedFilesTimer.setSingleShot(true);
     _clearTouchedFilesTimer.setInterval(30 * 1000);
     connect(&_clearTouchedFilesTimer, &QTimer::timeout, this, &SyncEngine::slotClearTouchedFiles);
@@ -1051,21 +1059,44 @@ void SyncEngine::cancelSyncOrContinue(bool cancel)
     }
 }
 
+static QString deferredUploadKey(const QString &path)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+static std::unique_ptr<QSettings> deferredUploadSettings(const SyncJournalDb *journal)
+{
+    return ConfigFile::settingsWithGroup(QStringLiteral("DeferredUploads/") + deferredUploadKey(journal->databaseFilePath()));
+}
+
+QStringList SyncEngine::deferredUploadPaths() const
+{
+    if (_syncOptions._uploadDelaySeconds <= 0 || (_syncOptions._vfs && _syncOptions._vfs->mode() != Vfs::Off)) {
+        return {};
+    }
+
+    const auto pending = deferredUploadSettings(_journal);
+    QStringList paths;
+    for (const auto &key : pending->childKeys()) {
+        const auto record = pending->value(key).toStringList();
+        if (record.size() == 4 && record[3] == QStringLiteral("waiting") && QFileInfo::exists(_localPath + record[2])) {
+            paths.append(record[2]);
+        }
+    }
+    paths.sort();
+    return paths;
+}
+
 void SyncEngine::deferUploads()
 {
-    const auto root = qEnvironmentVariable("NEXTCLOUD_DEFER_UPLOAD_ROOT");
-    const auto seconds = qEnvironmentVariableIntValue("NEXTCLOUD_DEFER_UPLOAD_SECONDS");
-    if (root.isEmpty() || seconds <= 0 || seconds > 86400 || QDir::cleanPath(_localPath) != QDir::cleanPath(root)
-        || (_syncOptions._vfs && _syncOptions._vfs->mode() != Vfs::Off)) {
+    const auto seconds = _syncOptions._uploadDelaySeconds;
+    if (seconds <= 0 || !_discoveryPhase || (_syncOptions._vfs && _syncOptions._vfs->mode() != Vfs::Off)) {
         return;
     }
 
-    QSettings pending;
-    const auto keyFor = [](const QString &path) {
-        return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
-    };
-    pending.beginGroup(QStringLiteral("ExperimentalDeferredUploads/") + keyFor(_journal->databaseFilePath()));
+    const auto pending = deferredUploadSettings(_journal);
     const auto now = QDateTime::currentMSecsSinceEpoch();
+    qint64 nextDelay = 0;
     SyncFileItemVector ready;
     ready.reserve(_syncItems.size());
     for (const auto &item : std::as_const(_syncItems)) {
@@ -1083,36 +1114,43 @@ void SyncEngine::deferUploads()
             continue;
         }
 
-        const auto key = keyFor(item->_file);
+        const auto key = deferredUploadKey(item->_file);
         const auto signature = QStringLiteral("%1:%2:%3:%4")
                                    .arg(info.size())
                                    .arg(info.lastModified().toMSecsSinceEpoch())
                                    .arg(info.metadataChangeTime().toMSecsSinceEpoch())
-                                   .arg(item->_inode);
-        const auto previous = pending.value(key).toStringList();
-        const bool same = previous.size() == 3 && previous[0] == signature;
+                                   .arg(info.birthTime().toMSecsSinceEpoch());
+        const auto previous = pending->value(key).toStringList();
+        const bool same = previous.size() == 4 && previous[0] == signature;
         const auto since = same ? previous[1].toLongLong() : now;
-        if (!same) {
-            pending.setValue(key, QStringList{signature, QString::number(now), item->_file});
-        }
-
         const auto remaining = since + qint64(seconds) * 1000 - now;
-        if (remaining <= 0 || !_discoveryPhase) {
+        const QStringList record{signature, QString::number(since), item->_file, remaining > 0 ? QStringLiteral("waiting") : QStringLiteral("ready")};
+        if (record != previous) {
+            pending->setValue(key, record);
+        }
+        if (remaining <= 0) {
             ready.append(item);
             continue;
         }
+        if (conflict) {
+            // Keep the last common file ETag and force another remote listing.
+            // A parent directory may be propagated even though this file is deferred.
+            _journal->schedulePathForRemoteDiscovery(item->_file.toUtf8());
+        }
         qCInfo(lcEngine) << "Waiting to upload" << item->_file << "for" << remaining << "ms";
-        _discoveryPhase->_anotherSyncNeeded = true;
-        _discoveryPhase->_filesNeedingScheduledSync.insert(item->_file, (remaining + 999) / 1000);
+        nextDelay = nextDelay == 0 ? remaining : qMin(nextDelay, remaining);
     }
-    for (const auto &key : pending.childKeys()) {
-        const auto record = pending.value(key).toStringList();
-        if (record.size() != 3 || !QFileInfo::exists(_localPath + record[2])) {
-            pending.remove(key);
+    for (const auto &key : pending->childKeys()) {
+        const auto record = pending->value(key).toStringList();
+        if (record.size() != 4 || !QFileInfo::exists(_localPath + record[2])) {
+            pending->remove(key);
         }
     }
-    pending.sync();
+    pending->sync();
     _syncItems.swap(ready);
+    if (nextDelay > 0 && (!_deferredUploadTimer.isActive() || nextDelay < _deferredUploadTimer.remainingTime())) {
+        _deferredUploadTimer.start(int(nextDelay));
+    }
 }
 
 void SyncEngine::finishSync()

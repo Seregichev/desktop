@@ -66,6 +66,7 @@ public:
 
     [[nodiscard]] bool isSyncRunning() const { return _syncRunning; }
 
+    [[nodiscard]] QStringList deferredUploadPaths() const;
     [[nodiscard]] SyncOptions syncOptions() const { return _syncOptions; }
     [[nodiscard]] bool ignoreHiddenFiles() const { return _ignore_hidden_files; }
 
@@ -155,6 +156,7 @@ public Q_SLOTS:
     void setLocalDiscoveryEnforceWindowsFileNameCompatibility(bool value);
 
 Q_SIGNALS:
+    void deferredUploadSyncRequested();
     // During update, before reconcile
     void rootEtag(const QByteArray &, const QDateTime &);
     // Emitted once for the first valid root ID. A null instance ID means the DAV suffix could not be determined.
@@ -396,6 +398,7 @@ private:
 
     /** For clearing the _touchedFiles variable after sync finished */
     QTimer _clearTouchedFilesTimer;
+    QTimer _deferredUploadTimer;
 
     /** List of unique errors that occurred in a sync run. */
     QSet<QString> _uniqueErrors;

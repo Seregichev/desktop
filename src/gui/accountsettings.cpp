@@ -48,6 +48,7 @@
 #include <QDir>
 #include <QFrame>
 #include <QIcon>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QKeySequence>
 #include <QListWidgetItem>
@@ -770,6 +771,27 @@ void AccountSettings::slotCustomContextMenuRequested(const QPoint &pos)
         ac = menu->addAction(tr("Choose what to sync"));
         ac->setEnabled(folderConnected);
         connect(ac, &QAction::triggered, this, &AccountSettings::doExpand);
+    }
+
+    if (!folder->virtualFilesEnabled()) {
+        ac = menu->addAction(tr("Upload delay …"));
+        connect(ac, &QAction::triggered, this, [this, pendingFolder = QPointer<Folder>(folder)] {
+            if (!pendingFolder) {
+                return;
+            }
+            bool accepted = false;
+            const auto minutes = QInputDialog::getInt(this,
+                                                      tr("Upload delay"),
+                                                      tr("Minutes without changes before uploading each file (0 disables the delay):"),
+                                                      pendingFolder->uploadDelayMinutes(),
+                                                      0,
+                                                      1440,
+                                                      1,
+                                                      &accepted);
+            if (accepted && pendingFolder) {
+                pendingFolder->setUploadDelayMinutes(minutes);
+            }
+        });
     }
 
     if (!folderPaused) {

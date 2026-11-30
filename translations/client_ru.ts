@@ -968,6 +968,18 @@ Should the account be imported?</source>
 <context>
     <name>OCC::AccountSettings</name>
     <message>
+        <source>Upload delay …</source>
+        <translation>Задержка выгрузки …</translation>
+    </message>
+    <message>
+        <source>Upload delay</source>
+        <translation>Задержка выгрузки</translation>
+    </message>
+    <message>
+        <source>Minutes without changes before uploading each file (0 disables the delay):</source>
+        <translation>Сколько минут файл должен оставаться без изменений перед выгрузкой (0 выключает задержку):</translation>
+    </message>
+    <message>
         <location filename="../src/gui/accountsettings.ui" line="165"/>
         <source>Classic sync</source>
         <translation>Классическая синхронизация</translation>
@@ -3330,6 +3342,14 @@ For advanced users: this issue might be related to multiple sync database files 
 </context>
 <context>
     <name>OCC::FolderStatusModel</name>
+    <message numerus="yes">
+        <source>Waiting to upload: %n file(s)</source>
+        <translation>
+            <numerusform>Ожидает выгрузки: %n файл</numerusform>
+            <numerusform>Ожидают выгрузки: %n файла</numerusform>
+            <numerusform>Ожидают выгрузки: %n файлов</numerusform>
+        </translation>
+    </message>
     <message>
         <location filename="../src/gui/folderstatusmodel.cpp" line="154"/>
         <source>You need to be connected to add a folder</source>
