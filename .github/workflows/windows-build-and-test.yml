@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 name: Windows Build and Test
 on:
+  workflow_dispatch:
+  push:
+    branches: [feature/deferred-uploads]
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
@@ -11,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft) }}
     name: Windows Build and Test
     runs-on: windows-2022
     env:
@@ -141,3 +144,27 @@ jobs:
           }
           
           runTests
+
+      - name: Package unsigned x64 installer
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          Write-Host "Packaging ${{ github.sha }}"
+          python "$env:CRAFT_MASTER_LOCATION\CraftMaster.py" --config "$env:CRAFT_MASTER_CONFIG" --target $env:CRAFT_TARGET -c --package nextcloud-client
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root = Join-Path $env:GITHUB_WORKSPACE $env:CRAFT_TARGET
+          $installers = @(Get-ChildItem (Join-Path $root 'tmp') -Filter '*.exe' -File | Where-Object Name -Match 'nextcloud')
+          if ($installers.Count -ne 1) { throw "Expected one Nextcloud installer, found $($installers.Count)." }
+          New-Item -ItemType Directory -Path artifacts | Out-Null
+          $filename = "Nextcloud-DeferredUploads-$($env:GITHUB_SHA.Substring(0, 10))-x64.exe"
+          Copy-Item -LiteralPath $installers[0].FullName -Destination "artifacts/$filename"
+          $hash = (Get-FileHash -LiteralPath "artifacts/$filename" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $filename" | Set-Content -LiteralPath "artifacts/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload Windows installer
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nextcloud-DeferredUploads-Windows-x64
+          path: artifacts/
+          if-no-files-found: error
