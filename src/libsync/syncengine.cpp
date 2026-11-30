@@ -35,20 +35,22 @@
 #include <chrono>
 
 #include <QCoreApplication>
-#include <QSslSocket>
+#include <QCryptographicHash>
 #include <QDir>
-#include <QLoggingCategory>
-#include <QMutexLocker>
-#include <QThread>
-#include <QStringList>
-#include <QTextStream>
-#include <QTime>
-#include <QUrl>
-#include <QSslCertificate>
-#include <QProcess>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QLoggingCategory>
+#include <QMutexLocker>
+#include <QProcess>
+#include <QSettings>
+#include <QSslCertificate>
+#include <QSslSocket>
 #include <QStorageInfo>
+#include <QStringList>
+#include <QTextStream>
+#include <QThread>
+#include <QTime>
+#include <QUrl>
 #include <qtextcodec.h>
 
 namespace OCC {
@@ -1049,6 +1051,70 @@ void SyncEngine::cancelSyncOrContinue(bool cancel)
     }
 }
 
+void SyncEngine::deferUploads()
+{
+    const auto root = qEnvironmentVariable("NEXTCLOUD_DEFER_UPLOAD_ROOT");
+    const auto seconds = qEnvironmentVariableIntValue("NEXTCLOUD_DEFER_UPLOAD_SECONDS");
+    if (root.isEmpty() || seconds <= 0 || seconds > 86400 || QDir::cleanPath(_localPath) != QDir::cleanPath(root)
+        || (_syncOptions._vfs && _syncOptions._vfs->mode() != Vfs::Off)) {
+        return;
+    }
+
+    QSettings pending;
+    const auto keyFor = [](const QString &path) {
+        return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+    };
+    pending.beginGroup(QStringLiteral("ExperimentalDeferredUploads/") + keyFor(_journal->databaseFilePath()));
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    SyncFileItemVector ready;
+    ready.reserve(_syncItems.size());
+    for (const auto &item : std::as_const(_syncItems)) {
+        const bool upload =
+            item->_direction == SyncFileItem::Up && (item->_instruction == CSYNC_INSTRUCTION_NEW || item->_instruction == CSYNC_INSTRUCTION_SYNC);
+        const bool conflict = item->_instruction == CSYNC_INSTRUCTION_CONFLICT;
+        if ((!upload && !conflict) || item->isDirectory() || item->isEncrypted()) {
+            ready.append(item);
+            continue;
+        }
+
+        const QFileInfo info(_localPath + item->_file);
+        if (!info.isFile() || info.isSymLink()) {
+            ready.append(item);
+            continue;
+        }
+
+        const auto key = keyFor(item->_file);
+        const auto signature = QStringLiteral("%1:%2:%3:%4")
+                                   .arg(info.size())
+                                   .arg(info.lastModified().toMSecsSinceEpoch())
+                                   .arg(info.metadataChangeTime().toMSecsSinceEpoch())
+                                   .arg(item->_inode);
+        const auto previous = pending.value(key).toStringList();
+        const bool same = previous.size() == 3 && previous[0] == signature;
+        const auto since = same ? previous[1].toLongLong() : now;
+        if (!same) {
+            pending.setValue(key, QStringList{signature, QString::number(now), item->_file});
+        }
+
+        const auto remaining = since + qint64(seconds) * 1000 - now;
+        if (remaining <= 0 || !_discoveryPhase) {
+            ready.append(item);
+            continue;
+        }
+        qCInfo(lcEngine) << "Waiting to upload" << item->_file << "for" << remaining << "ms";
+        _discoveryPhase->_anotherSyncNeeded = true;
+        _discoveryPhase->_filesNeedingScheduledSync.insert(item->_file, (remaining + 999) / 1000);
+    }
+    for (const auto &key : pending.childKeys()) {
+        const auto record = pending.value(key).toStringList();
+        if (record.size() != 3 || !QFileInfo::exists(_localPath + record[2])) {
+            pending.remove(key);
+        }
+    }
+    pending.sync();
+    _syncItems.swap(ready);
+}
+
 void SyncEngine::finishSync()
 {
     auto databaseFingerprint = _journal->dataFingerprint();
@@ -1059,6 +1125,8 @@ void SyncEngine::finishSync()
         qCInfo(lcEngine) << "data fingerprint changed, assume restore from backup" << databaseFingerprint << _discoveryPhase->_dataFingerprint;
         restoreOldFiles(_syncItems);
     }
+
+    deferUploads();
 
     if (_discoveryPhase && _discoveryPhase->_anotherSyncNeeded && !_discoveryPhase->_filesNeedingScheduledSync.empty()) {
         slotScheduleFilesDelayedSync();

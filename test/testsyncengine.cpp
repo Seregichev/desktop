@@ -133,6 +133,36 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
     }
 
+    void testDeferredUploadOfNewFile()
+    {
+        FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
+        const auto remoteBefore = fakeFolder.currentRemoteState();
+        qputenv("NEXTCLOUD_DEFER_UPLOAD_ROOT", fakeFolder.localPath().toUtf8());
+        qputenv("NEXTCLOUD_DEFER_UPLOAD_SECONDS", "3");
+        fakeFolder.localModifier().insert("A/deferred.txt");
+        fakeFolder.localModifier().insert("A/neighbor.txt");
+        fakeFolder.localModifier().insert("A/removed.txt");
+        fakeFolder.syncOnce();
+        const auto remoteWhileWaiting = fakeFolder.currentRemoteState();
+        QTest::qSleep(1700);
+        fakeFolder.localModifier().appendByte("A/deferred.txt");
+        fakeFolder.localModifier().remove("A/removed.txt");
+        fakeFolder.syncOnce();
+        QTest::qSleep(1500);
+        fakeFolder.syncOnce();
+        auto remoteAfterFirstDeadline = fakeFolder.currentRemoteState();
+        QTest::qSleep(1700);
+        fakeFolder.syncOnce();
+        qunsetenv("NEXTCLOUD_DEFER_UPLOAD_SECONDS");
+        qunsetenv("NEXTCLOUD_DEFER_UPLOAD_ROOT");
+
+        QCOMPARE(remoteWhileWaiting, remoteBefore);
+        QVERIFY(remoteAfterFirstDeadline.find("A/neighbor.txt"));
+        QVERIFY(!remoteAfterFirstDeadline.find("A/deferred.txt"));
+        QVERIFY(!remoteAfterFirstDeadline.find("A/removed.txt"));
+        QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
+    }
+
     void testDirDownload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);

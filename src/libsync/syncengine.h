@@ -361,6 +361,7 @@ private:
     void cancelSyncOrContinue(bool cancel);
 
     void finishSync();
+    void deferUploads();
 
     [[nodiscard]] bool shouldRestartSync() const;
 
