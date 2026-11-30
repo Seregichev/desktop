@@ -150,6 +150,12 @@ jobs:
         shell: pwsh
         run: |
           Write-Host "Packaging ${{ github.sha }}"
+          # The pinned Nextcloud blueprint uses os.path in createPackage without importing os.
+          $blueprint = Join-Path $env:GITHUB_WORKSPACE "$env:CRAFT_TARGET/etc/blueprints/locations/craft-blueprints-nextcloud/nextcloud-client/nextcloud-client.py"
+          $source = Get-Content -Raw -LiteralPath $blueprint
+          if ($source.Contains("os.path.join(self.packageDir(), 'blacklist.txt')") -and $source -notmatch '(?m)^import os\s*$') {
+            Add-Content -LiteralPath $blueprint -Value "`nimport os" -Encoding utf8
+          }
           python "$env:CRAFT_MASTER_LOCATION\CraftMaster.py" --config "$env:CRAFT_MASTER_CONFIG" --target $env:CRAFT_TARGET -c --package nextcloud-client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = Join-Path $env:GITHUB_WORKSPACE $env:CRAFT_TARGET
