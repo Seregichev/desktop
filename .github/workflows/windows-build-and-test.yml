@@ -167,8 +167,8 @@ jobs:
           # Register the x64 overlay DLL after extraction and unregister it before removal.
           $template = Join-Path $env:GITHUB_WORKSPACE "$env:CRAFT_TARGET/craft/bin/Packager/Nsis/NullsoftInstaller.nsi"
           $source = Get-Content -Raw -LiteralPath $template
-          $installHook = '  AddSize @{installSize}'
-          $uninstallHook = '  @{uninstallFiles}'
+          $installHook = 'AddSize @{installSize}'
+          $uninstallHook = '@{uninstallFiles}'
           if (!$source.Contains($installHook) -or !$source.Contains($uninstallHook)) {
             throw "Craft NSIS shell integration insertion points changed."
           }
