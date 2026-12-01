@@ -156,6 +156,44 @@ jobs:
           if ($source.Contains("os.path.join(self.packageDir(), 'blacklist.txt')") -and $source -notmatch '(?m)^import os\s*$') {
             Add-Content -LiteralPath $blueprint -Value "`nimport os" -Encoding utf8
           }
+          # Craft needs the path relative to the installed package for its Start Menu shortcut.
+          $source = Get-Content -Raw -LiteralPath $blueprint
+          $marker = '        self.applicationExecutable = "nextcloud"'
+          if (!$source.Contains($marker)) { throw "Craft blueprint shortcut insertion point changed." }
+          $shortcut = '        self.defines["executable"] = "bin/nextcloud.exe"'
+          $source.Replace($marker, ($marker, $shortcut -join [Environment]::NewLine)) |
+            Set-Content -LiteralPath $blueprint -Encoding utf8 -NoNewline
+
+          # Register the x64 overlay DLL after extraction and unregister it before removal.
+          $template = Join-Path $env:GITHUB_WORKSPACE "$env:CRAFT_TARGET/craft/bin/Packager/Nsis/NullsoftInstaller.nsi"
+          $source = Get-Content -Raw -LiteralPath $template
+          $installHook = '  AddSize @{installSize}'
+          $uninstallHook = '  @{uninstallFiles}'
+          if (!$source.Contains($installHook) -or !$source.Contains($uninstallHook)) {
+            throw "Craft NSIS shell integration insertion points changed."
+          }
+          $register = @'
+            ${If} $MultiUser.InstallMode == "AllUsers"
+              ${DisableX64FSRedirection}
+              ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bin\NCOverlays.dll"' $0
+              ${EnableX64FSRedirection}
+              ${If} $0 != 0
+                DetailPrint "Nextcloud overlay registration failed ($0)"
+                SetErrorLevel 1
+              ${EndIf}
+            ${EndIf}
+          '@
+          $unregister = @'
+            ${If} $MultiUser.InstallMode == "AllUsers"
+              ${DisableX64FSRedirection}
+              ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bin\NCOverlays.dll"'
+              ${EnableX64FSRedirection}
+            ${EndIf}
+          '@
+          $source.Replace($installHook, ($register, $installHook -join [Environment]::NewLine)).
+            Replace($uninstallHook, ($unregister, $uninstallHook -join [Environment]::NewLine)) |
+            Set-Content -LiteralPath $template -Encoding utf8 -NoNewline
+
           python "$env:CRAFT_MASTER_LOCATION\CraftMaster.py" --config "$env:CRAFT_MASTER_CONFIG" --target $env:CRAFT_TARGET -c --package nextcloud-client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $root = Join-Path $env:GITHUB_WORKSPACE $env:CRAFT_TARGET
@@ -166,6 +204,35 @@ jobs:
           Copy-Item -LiteralPath $installers[0].FullName -Destination "artifacts/$filename"
           $hash = (Get-FileHash -LiteralPath "artifacts/$filename" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $filename" | Set-Content -LiteralPath "artifacts/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Verify Windows installer integration
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem artifacts -Filter '*.exe' -File | Select-Object -ExpandProperty FullName
+          $installDir = Join-Path $env:RUNNER_TEMP 'NextcloudInstallerSmokeTest'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /AllUsers /D=$installDir" -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Nextcloud installer exited with $($process.ExitCode)." }
+
+          $programs = [Environment]::GetFolderPath('CommonPrograms')
+          $target = Join-Path $installDir 'bin/nextcloud.exe'
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = Get-ChildItem -LiteralPath $programs -Filter 'Nextcloud.lnk' -File -Recurse |
+            Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -eq $target } |
+            Select-Object -First 1
+          if (!$shortcut -or !(Test-Path -LiteralPath $target -PathType Leaf)) {
+            throw "Nextcloud Start Menu shortcut is missing or points to the wrong application."
+          }
+
+          $registry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers'
+          foreach ($status in 'OK', 'OKShared', 'Sync', 'Warning', 'Error') {
+            $handler = Get-ChildItem -LiteralPath $registry | Where-Object { $_.PSChildName.Trim() -eq "Nextcloud$status" }
+            if (!$handler) { throw "Nextcloud $status overlay is not registered." }
+            $server = Get-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$($handler.GetValue(''))\InprocServer32"
+            if ($server.GetValue('') -ne (Join-Path $installDir 'bin/NCOverlays.dll')) {
+              throw "Nextcloud $status overlay points to the wrong DLL."
+            }
+          }
 
       - name: Upload Windows installer
         if: github.event_name != 'pull_request'
