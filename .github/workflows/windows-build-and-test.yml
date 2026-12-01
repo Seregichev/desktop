@@ -146,6 +146,7 @@ jobs:
           runTests
 
       - name: Package unsigned x64 installer
+        id: package-windows
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
@@ -223,19 +224,20 @@ jobs:
               Abort
             ${EndIf}
           nextcloud_old_version_handled:
-            CreateDirectory "$INSTDIR"
-            ClearErrors
-            CopyFiles /SILENT "$PLUGINSDIR\payload\*.*" "$INSTDIR"
-            ${If} ${Errors}
-              MessageBox MB_OK|MB_ICONSTOP "Could not copy Nextcloud program files." /SD IDOK
+            ; Copy individual files into existing directories, including bin if Explorer still uses an overlay.
+            nsExec::ExecToLog '"$SYSDIR\robocopy.exe" "$PLUGINSDIR\payload" "$INSTDIR" /E /IS /IT /R:0 /W:0 /NP'
+            Pop $0
+            ${If} $0 == "error"
+            ${OrIf} $0 == "timeout"
+            ${OrIf} $0 >= 8
+              DetailPrint "Could not copy Nextcloud program files (Robocopy: $0)"
+              MessageBox MB_OK|MB_ICONSTOP "Could not copy Nextcloud program files (Robocopy: $0)." /SD IDOK
               SetErrorLevel 15
               Abort
             ${EndIf}
             ; Keep the replacement on the same volume and outside the staging directory.
-            ClearErrors
-            Rename "$PLUGINSDIR\NCOverlays.dll" "$PLUGINSDIR\NCOverlays.dll.nextcloud-update"
-            CopyFiles /SILENT "$PLUGINSDIR\NCOverlays.dll.nextcloud-update" "$INSTDIR\bin"
-            ${If} ${Errors}
+            System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\NCOverlays.dll", w "$INSTDIR\bin\NCOverlays.dll.nextcloud-update", i 1) i.r0'
+            ${If} $0 == 0
               MessageBox MB_OK|MB_ICONSTOP "Could not stage the replacement for NCOverlays.dll." /SD IDOK
               SetErrorLevel 16
               Abort
@@ -410,6 +412,14 @@ jobs:
           } finally {
             [Runtime.InteropServices.NativeLibrary]::Free($module)
           }
+
+      - name: Retain installer for failed integration diagnostics
+        if: failure() && steps.package-windows.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nextcloud-Windows-x64-Diagnostics-Unverified
+          path: artifacts/
+          retention-days: 7
 
       - name: Upload Windows installer
         if: github.event_name != 'pull_request'
