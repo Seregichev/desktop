@@ -311,6 +311,17 @@ void SyncFileStatusTracker::slotItemCompleted(const SyncFileItemPtr &item)
     }
 }
 
+void SyncFileStatusTracker::refreshDeferredUploadStatuses()
+{
+    const auto paths = _syncEngine->deferredUploadPaths();
+    const QSet<QString> updated(paths.cbegin(), paths.cend());
+    const auto changed = (updated - _deferredUploadPaths) | (_deferredUploadPaths - updated);
+    _deferredUploadPaths = updated;
+    for (const auto &path : changed) {
+        Q_EMIT fileStatusChanged(getSystemDestination(path), fileStatus(path));
+    }
+}
+
 void SyncFileStatusTracker::slotSyncFinished()
 {
     // Clear the sync counts to reduce the impact of unsymetrical inc/dec calls (e.g. when directory job abort)
@@ -336,7 +347,7 @@ SyncFileStatus SyncFileStatusTracker::resolveSyncAndErrorStatus(const QString &r
     // If it's a new file and that we're not syncing it yet,
     // don't show any icon and wait for the filesystem watcher to trigger a sync.
     SyncFileStatus status(isPathKnown ? SyncFileStatus::StatusUpToDate : SyncFileStatus::StatusNone);
-    if (_syncCount.value(relativePath)) {
+    if (_syncCount.value(relativePath) || _deferredUploadPaths.contains(relativePath)) {
         status.set(SyncFileStatus::StatusSync);
     } else {
         // After a sync finished, we need to show the users issues from that last sync like the activity list does.

@@ -162,6 +162,9 @@ Folder::Folder(const FolderDefinition &definition,
     if (folderOk) {
         // Initialize the vfs plugin
         startVfs();
+        if (_definition.uploadDelayMinutes > 0) {
+            _engine->setSyncOptions(initializeSyncOptions());
+        }
     }
 }
 

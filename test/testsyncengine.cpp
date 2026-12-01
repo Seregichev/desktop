@@ -17,6 +17,7 @@
 #include "configfile.h"
 #include "propagatorjobs.h"
 #include "syncengine.h"
+#include "syncfilestatustracker.h"
 #include "syncoptions.h"
 
 #include <QFile>
@@ -167,17 +168,38 @@ private Q_SLOTS:
         auto options = fakeFolder.syncEngine().syncOptions();
         options._uploadDelaySeconds = 2;
         fakeFolder.syncEngine().setSyncOptions(options);
-        fakeFolder.localModifier().insert("A/deferred.txt");
+        auto &tracker = fakeFolder.syncEngine().syncFileStatusTracker();
+        QSignalSpy statusChanges(&tracker, &SyncFileStatusTracker::fileStatusChanged);
+        const auto newFile = QStringLiteral("A/deferred.txt");
+        const auto editedFile = QStringLiteral("A/a1");
+        QCOMPARE(tracker.fileStatus(editedFile).tag(), SyncFileStatus::StatusUpToDate);
+
+        fakeFolder.localModifier().insert(newFile);
+        fakeFolder.localModifier().appendByte(editedFile);
         QVERIFY(fakeFolder.syncOnce());
-        QCOMPARE(fakeFolder.syncEngine().deferredUploadPaths(), QStringList{QStringLiteral("A/deferred.txt")});
-        QVERIFY(!fakeFolder.currentRemoteState().find("A/deferred.txt"));
+        QCOMPARE(tracker.fileStatus(newFile).tag(), SyncFileStatus::StatusSync);
+        QCOMPARE(tracker.fileStatus(editedFile).tag(), SyncFileStatus::StatusSync);
+        const auto pendingNotified = [&statusChanges](const QString &file) {
+            return std::any_of(statusChanges.cbegin(), statusChanges.cend(), [&file](const auto &notification) {
+                return QDir::fromNativeSeparators(notification.at(0).toString()).endsWith(QLatin1Char('/') + file)
+                    && notification.at(1).template value<SyncFileStatus>().tag() == SyncFileStatus::StatusSync;
+            });
+        };
+        QVERIFY(pendingNotified(newFile));
+        QVERIFY(pendingNotified(editedFile));
+        QVERIFY(!fakeFolder.currentRemoteState().find(newFile));
 
         fakeFolder.restartSyncEngine();
-        QCOMPARE(fakeFolder.syncEngine().deferredUploadPaths(), QStringList{QStringLiteral("A/deferred.txt")});
+        auto &restartedTracker = fakeFolder.syncEngine().syncFileStatusTracker();
+        QCOMPARE(restartedTracker.fileStatus(newFile).tag(), SyncFileStatus::StatusSync);
+        QCOMPARE(restartedTracker.fileStatus(editedFile).tag(), SyncFileStatus::StatusSync);
         QTest::qSleep(2100);
         QVERIFY(fakeFolder.syncOnce());
-        QVERIFY(fakeFolder.currentRemoteState().find("A/deferred.txt"));
+        QVERIFY(fakeFolder.currentRemoteState().find(newFile));
         QVERIFY(fakeFolder.syncEngine().deferredUploadPaths().isEmpty());
+        QCOMPARE(restartedTracker.fileStatus(newFile).tag(), SyncFileStatus::StatusUpToDate);
+        QCOMPARE(restartedTracker.fileStatus(editedFile).tag(), SyncFileStatus::StatusUpToDate);
+        QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
     }
 
     void testDirDownload() {

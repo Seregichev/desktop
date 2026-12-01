@@ -137,7 +137,7 @@ public Q_SLOTS:
     void abort();
 
     void setNetworkLimits(int upload, int download);
-    void setSyncOptions(const OCC::SyncOptions &options) { _syncOptions = options; }
+    void setSyncOptions(const OCC::SyncOptions &options);
     void setIgnoreHiddenFiles(bool ignore) { _ignore_hidden_files = ignore; }
 
     /**

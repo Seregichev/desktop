@@ -28,6 +28,7 @@ class OWNCLOUDSYNC_EXPORT SyncFileStatusTracker : public QObject
 public:
     explicit SyncFileStatusTracker(SyncEngine *syncEngine);
     SyncFileStatus fileStatus(const QString &relativePath);
+    void refreshDeferredUploadStatuses();
 
 public Q_SLOTS:
     void slotPathTouched(const QString &fileName);
@@ -68,6 +69,7 @@ private:
     ProblemsMap _syncProblems;
     ProblemsMap _syncSilentExcludes;
     QSet<QString> _dirtyPaths;
+    QSet<QString> _deferredUploadPaths;
     // Counts the number direct children currently being synced (has unfinished propagation jobs).
     // We'll show a file/directory as SYNC as long as its sync count is > 0.
     // A directory that starts/ends propagation will in turn increase/decrease its own parent by 1.

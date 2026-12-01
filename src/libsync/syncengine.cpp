@@ -102,6 +102,7 @@ SyncEngine::SyncEngine(AccountPtr account,
     _excludedFiles.reset(new ExcludedFiles(localPath));
 
     _syncFileStatusTracker.reset(new SyncFileStatusTracker(this));
+    _syncFileStatusTracker->refreshDeferredUploadStatuses();
 
     _deferredUploadTimer.setSingleShot(true);
     _deferredUploadTimer.setTimerType(Qt::PreciseTimer);
@@ -1069,6 +1070,15 @@ static std::unique_ptr<QSettings> deferredUploadSettings(const SyncJournalDb *jo
     return ConfigFile::settingsWithGroup(QStringLiteral("DeferredUploads/") + deferredUploadKey(journal->databaseFilePath()));
 }
 
+void SyncEngine::setSyncOptions(const SyncOptions &options)
+{
+    const bool delayChanged = _syncOptions._uploadDelaySeconds != options._uploadDelaySeconds || _syncOptions._vfs != options._vfs;
+    _syncOptions = options;
+    if (delayChanged) {
+        _syncFileStatusTracker->refreshDeferredUploadStatuses();
+    }
+}
+
 QStringList SyncEngine::deferredUploadPaths() const
 {
     if (_syncOptions._uploadDelaySeconds <= 0 || (_syncOptions._vfs && _syncOptions._vfs->mode() != Vfs::Off)) {
@@ -1193,6 +1203,7 @@ void SyncEngine::finishSync()
 
     // To announce the beginning of the sync
     Q_EMIT aboutToPropagate(_syncItems);
+    _syncFileStatusTracker->refreshDeferredUploadStatuses();
 
     qCInfo(lcEngine) << "#### Reconcile (aboutToPropagate OK) #################################################### "<< _stopWatch.addLapTime(QStringLiteral("Reconcile (aboutToPropagate OK)")) << "ms";
 
