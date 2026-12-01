@@ -156,15 +156,7 @@ jobs:
           if ($source.Contains("os.path.join(self.packageDir(), 'blacklist.txt')") -and $source -notmatch '(?m)^import os\s*$') {
             Add-Content -LiteralPath $blueprint -Value "`nimport os" -Encoding utf8
           }
-          # Craft needs the path relative to the installed package for its Start Menu shortcut.
-          $source = Get-Content -Raw -LiteralPath $blueprint
-          $marker = '        self.applicationExecutable = "nextcloud"'
-          if (!$source.Contains($marker)) { throw "Craft blueprint shortcut insertion point changed." }
-          $shortcut = '        self.defines["executable"] = "bin/nextcloud.exe"'
-          $source.Replace($marker, ($marker, $shortcut -join [Environment]::NewLine)) |
-            Set-Content -LiteralPath $blueprint -Encoding utf8 -NoNewline
-
-          # Register the x64 overlay DLL after extraction and unregister it before removal.
+          # Add the Start Menu shortcut after extraction and register the x64 overlays for all users.
           $template = Join-Path $env:GITHUB_WORKSPACE "$env:CRAFT_TARGET/craft/bin/Packager/Nsis/NullsoftInstaller.nsi"
           $source = Get-Content -Raw -LiteralPath $template
           $installHook = 'AddSize @{installSize}'
@@ -173,6 +165,12 @@ jobs:
             throw "Craft NSIS shell integration insertion points changed."
           }
           $register = @'
+            ClearErrors
+            CreateShortCut "$SMPROGRAMS\Nextcloud.lnk" "$INSTDIR\bin\nextcloud.exe"
+            ${If} ${Errors}
+              DetailPrint "Could not create the Nextcloud Start Menu shortcut"
+              SetErrorLevel 1
+            ${EndIf}
             ${If} $MultiUser.InstallMode == "AllUsers"
               ${DisableX64FSRedirection}
               ExecWait '"$SYSDIR\regsvr32.exe" /s "$INSTDIR\bin\NCOverlays.dll"' $0
@@ -184,6 +182,7 @@ jobs:
             ${EndIf}
           '@
           $unregister = @'
+            Delete "$SMPROGRAMS\Nextcloud.lnk"
             ${If} $MultiUser.InstallMode == "AllUsers"
               ${DisableX64FSRedirection}
               ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\bin\NCOverlays.dll"'
@@ -210,26 +209,31 @@ jobs:
         shell: pwsh
         run: |
           $installer = Get-ChildItem artifacts -Filter '*.exe' -File | Select-Object -ExpandProperty FullName
-          $installDir = Join-Path $env:RUNNER_TEMP 'NextcloudInstallerSmokeTest'
-          $process = Start-Process -FilePath $installer -ArgumentList "/S /AllUsers /D=$installDir" -Wait -PassThru -WindowStyle Hidden
+          $process = Start-Process -FilePath $installer -ArgumentList '/S /AllUsers' -Wait -PassThru -WindowStyle Hidden
           if ($process.ExitCode -ne 0) { throw "Nextcloud installer exited with $($process.ExitCode)." }
 
-          $programs = [Environment]::GetFolderPath('CommonPrograms')
-          $target = Join-Path $installDir 'bin/nextcloud.exe'
-          $shell = New-Object -ComObject WScript.Shell
-          $shortcut = Get-ChildItem -LiteralPath $programs -Filter 'Nextcloud.lnk' -File -Recurse |
-            Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -eq $target } |
-            Select-Object -First 1
-          if (!$shortcut -or !(Test-Path -LiteralPath $target -PathType Leaf)) {
-            throw "Nextcloud Start Menu shortcut is missing or points to the wrong application."
+          # NSIS records the actual installation directory in its 32-bit registry view.
+          $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry32')
+          $product = $machine.OpenSubKey('Software\Nextcloud GmbH\Nextcloud')
+          if (!$product) { throw "Nextcloud all-users installation registry entry is missing." }
+          $installDir = $product.GetValue('Install_Dir')
+          if (!$installDir -or $product.GetValue('Install_Mode') -ne 'AllUsers') {
+            throw "Nextcloud installer did not record an all-users installation."
           }
+          $target = Join-Path $installDir 'bin\nextcloud.exe'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Nextcloud.lnk'
+          if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw "Nextcloud executable missing: $target" }
+          if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "Start Menu shortcut missing: $shortcut" }
+          $shell = New-Object -ComObject WScript.Shell
+          $actual = $shell.CreateShortcut($shortcut).TargetPath
+          if ($actual -ne $target) { throw "Start Menu shortcut points to '$actual', expected '$target'." }
 
           $registry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers'
           foreach ($status in 'OK', 'OKShared', 'Sync', 'Warning', 'Error') {
             $handler = Get-ChildItem -LiteralPath $registry | Where-Object { $_.PSChildName.Trim() -eq "Nextcloud$status" }
             if (!$handler) { throw "Nextcloud $status overlay is not registered." }
             $server = Get-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$($handler.GetValue(''))\InprocServer32"
-            if ($server.GetValue('') -ne (Join-Path $installDir 'bin/NCOverlays.dll')) {
+            if ($server.GetValue('') -ne (Join-Path $installDir 'bin\NCOverlays.dll')) {
               throw "Nextcloud $status overlay points to the wrong DLL."
             }
           }
