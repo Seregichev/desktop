@@ -405,9 +405,16 @@ jobs:
             }
             $sessionManager = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
             $moves = (Get-ItemProperty -LiteralPath $sessionManager -Name PendingFileRenameOperations).PendingFileRenameOperations
-            $move = [Array]::IndexOf($moves, "\??\$pending")
-            if ($move -lt 0 -or $move + 1 -ge $moves.Count -or $moves[$move + 1] -ne "!\??\$dll") {
-              throw "Windows did not queue the staged DLL to replace the loaded DLL."
+            $queuedReplacement = $false
+            for ($i = 0; $i + 1 -lt $moves.Count; $i++) {
+              if ($moves[$i] -ieq "\??\$pending" -and $moves[$i + 1] -ieq "!\??\$dll") {
+                $queuedReplacement = $true
+                break
+              }
+            }
+            if (!$queuedReplacement) {
+              $related = $moves | Where-Object { $_ -like '*NCOverlays.dll*' }
+              throw "Expected queued replacement '$pending' -> '$dll'. Registry entries: $($related -join ' | ')"
             }
           } finally {
             [Runtime.InteropServices.NativeLibrary]::Free($module)
