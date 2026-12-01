@@ -407,7 +407,10 @@ jobs:
             $moves = (Get-ItemProperty -LiteralPath $sessionManager -Name PendingFileRenameOperations).PendingFileRenameOperations
             $queuedReplacement = $false
             for ($i = 0; $i + 1 -lt $moves.Count; $i++) {
-              if ($moves[$i] -ieq "\??\$pending" -and $moves[$i + 1] -ieq "!\??\$dll") {
+              # Windows may prefix each entry with a numeric marker (for example *1).
+              $source = $moves[$i] -replace '^\*[0-9]+(?=\\\?\?\\)', ''
+              $destination = $moves[$i + 1] -replace '^\*[0-9]+(?=!\\\?\?\\)', ''
+              if ($source -ieq "\??\$pending" -and $destination -ieq "!\??\$dll") {
                 $queuedReplacement = $true
                 break
               }
