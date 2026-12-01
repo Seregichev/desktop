@@ -189,9 +189,39 @@ jobs:
               ${EnableX64FSRedirection}
             ${EndIf}
           '@
+          # CraftMaster force-checks out Craft before loading the blueprint.
+          # Stage the template outside that checkout and apply it inside createPackage.
+          $env:NEXTCLOUD_NSIS_TEMPLATE = Join-Path $env:RUNNER_TEMP 'nextcloud-shell-integration.nsi'
           $source.Replace($installHook, ($register, $installHook -join [Environment]::NewLine)).
             Replace($uninstallHook, ($unregister, $uninstallHook -join [Environment]::NewLine)) |
-            Set-Content -LiteralPath $template -Encoding utf8 -NoNewline
+            Set-Content -LiteralPath $env:NEXTCLOUD_NSIS_TEMPLATE -Encoding utf8 -NoNewline
+
+          $blueprintSource = Get-Content -Raw -LiteralPath $blueprint
+          $packageHook = '        return super().createPackage()'
+          if ([regex]::Matches($blueprintSource, [regex]::Escape($packageHook)).Count -ne 1) {
+            throw "Craft blueprint package insertion point changed."
+          }
+          $packageWithShellIntegration = @'
+                  from pathlib import Path
+                  from Packager import NullsoftInstallerPackager
+
+                  template = Path(NullsoftInstallerPackager.__file__).parent / "Nsis" / "NullsoftInstaller.nsi"
+                  original = template.read_bytes()
+                  try:
+                      template.write_bytes(Path(os.environ["NEXTCLOUD_NSIS_TEMPLATE"]).read_bytes())
+                      if not super().createPackage():
+                          return False
+                      script = (Path(self.workDir()) / f"{self.package.name}.nsi").read_text(encoding="utf-8")
+                      if r'CreateShortCut "$SMPROGRAMS\Nextcloud.lnk"' not in script or \
+                              r'regsvr32.exe" /s "$INSTDIR\bin\NCOverlays.dll"' not in script:
+                          raise RuntimeError("Generated NSIS script is missing Nextcloud shell integration")
+                      print("Verified Start Menu shortcut and overlay registration in generated NSIS script")
+                      return True
+                  finally:
+                      template.write_bytes(original)
+          '@
+          $blueprintSource.Replace($packageHook, $packageWithShellIntegration) |
+            Set-Content -LiteralPath $blueprint -Encoding utf8 -NoNewline
 
           python "$env:CRAFT_MASTER_LOCATION\CraftMaster.py" --config "$env:CRAFT_MASTER_CONFIG" --target $env:CRAFT_TARGET -c --package nextcloud-client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
