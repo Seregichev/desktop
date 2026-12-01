@@ -178,7 +178,7 @@ jobs:
           $stage = @'
             IfFileExists "$INSTDIR\bin\NCOverlays.dll.nextcloud-update" 0 nextcloud_stage
             MessageBox MB_OK|MB_ICONEXCLAMATION "Restart Windows to finish the previous Nextcloud update before installing again." /SD IDOK
-            SetErrorLevel 1
+            SetErrorLevel 10
             Abort
           nextcloud_stage:
             InitPluginsDir
@@ -193,26 +193,33 @@ jobs:
           nextcloud_bad_payload:
             DetailPrint "Could not extract Nextcloud package (7za: $0)"
             MessageBox MB_OK|MB_ICONSTOP "Could not extract the Nextcloud package (7za: $0)." /SD IDOK
-            SetErrorLevel 1
+            SetErrorLevel 11
             Abort
           nextcloud_payload_ready:
             ClearErrors
             Rename "$PLUGINSDIR\payload\bin\NCOverlays.dll" "$PLUGINSDIR\NCOverlays.dll"
             ${If} ${Errors}
               MessageBox MB_OK|MB_ICONSTOP "Could not stage NCOverlays.dll." /SD IDOK
-              SetErrorLevel 1
+              SetErrorLevel 14
               Abort
             ${EndIf}
 
             IfFileExists "$MultiUser.InstDir\uninstall.exe" 0 nextcloud_old_version_handled
             ClearErrors
+            ; Craft stops executables under the old path, including an uninstaller run in place.
+            CopyFiles /SILENT "$MultiUser.InstDir\uninstall.exe" "$PLUGINSDIR"
+            ${If} ${Errors}
+              MessageBox MB_OK|MB_ICONSTOP "Could not stage the previous Nextcloud uninstaller." /SD IDOK
+              SetErrorLevel 12
+              Abort
+            ${EndIf}
             StrCpy $0 "launch failed"
-            ExecWait '"$MultiUser.InstDir\uninstall.exe" /S /$MultiUser.InstallMode _?=$MultiUser.InstDir' $0
+            ExecWait '"$PLUGINSDIR\uninstall.exe" /S /$MultiUser.InstallMode _?=$MultiUser.InstDir' $0
             ${If} ${Errors}
             ${OrIf} $0 != 0
               DetailPrint "The previous Nextcloud uninstaller failed ($0)"
               MessageBox MB_OK|MB_ICONSTOP "The previous Nextcloud uninstaller failed ($0). Close Nextcloud and retry." /SD IDOK
-              SetErrorLevel 1
+              SetErrorLevel 13
               Abort
             ${EndIf}
           nextcloud_old_version_handled:
@@ -221,7 +228,7 @@ jobs:
             CopyFiles /SILENT "$PLUGINSDIR\payload\*.*" "$INSTDIR"
             ${If} ${Errors}
               MessageBox MB_OK|MB_ICONSTOP "Could not copy Nextcloud program files." /SD IDOK
-              SetErrorLevel 1
+              SetErrorLevel 15
               Abort
             ${EndIf}
             ; Keep the replacement on the same volume and outside the staging directory.
@@ -230,7 +237,7 @@ jobs:
             CopyFiles /SILENT "$PLUGINSDIR\NCOverlays.dll.nextcloud-update" "$INSTDIR\bin"
             ${If} ${Errors}
               MessageBox MB_OK|MB_ICONSTOP "Could not stage the replacement for NCOverlays.dll." /SD IDOK
-              SetErrorLevel 1
+              SetErrorLevel 16
               Abort
             ${EndIf}
             ; MOVEFILE_REPLACE_EXISTING
@@ -243,7 +250,7 @@ jobs:
               ${AndIf} $1 != 1224
                 Delete "$INSTDIR\bin\NCOverlays.dll.nextcloud-update"
                 MessageBox MB_OK|MB_ICONSTOP "Could not replace NCOverlays.dll (Windows error $1)." /SD IDOK
-                SetErrorLevel 1
+                SetErrorLevel 17
                 Abort
               ${EndIf}
               ; MOVEFILE_REPLACE_EXISTING | MOVEFILE_DELAY_UNTIL_REBOOT
@@ -251,7 +258,7 @@ jobs:
               ${If} $0 == 0
                 Delete "$INSTDIR\bin\NCOverlays.dll.nextcloud-update"
                 MessageBox MB_OK|MB_ICONSTOP "Could not schedule replacement of NCOverlays.dll." /SD IDOK
-                SetErrorLevel 1
+                SetErrorLevel 18
                 Abort
               ${EndIf}
               SetRebootFlag true
