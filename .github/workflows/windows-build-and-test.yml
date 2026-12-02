@@ -4,6 +4,10 @@ name: Windows Build and Test
 on:
   workflow_dispatch:
     inputs:
+      packaging_smoke_only:
+        description: Compile a test installer with Windows NSIS without building the client
+        type: boolean
+        default: false
       installer_run_id:
         description: Run ID of an existing installer. Leave empty to build.
         type: string
@@ -23,12 +27,46 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.installer_run_id || 'build' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.packaging_smoke_only && 'nsis-smoke' || inputs.installer_run_id || 'build' }}
   cancel-in-progress: true
 
 jobs:
+  test-packaging:
+    name: Test Windows packaging
+    if: github.event_name != 'workflow_dispatch' || inputs.installer_run_id == '' || inputs.packaging_smoke_only
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Test the packaging script
+        shell: pwsh
+        run: python -B -m unittest discover -s admin/win/scripts/tests -p test_package_windows.py
+
+      - name: Compile a test installer with Windows NSIS
+        shell: pwsh
+        run: |
+          $revision = (Select-String -LiteralPath 'craftmaster.ini' -Pattern '^CraftRevision\s*=\s*([0-9a-f]{40})\s*$').Matches.Groups[1].Value
+          if (!$revision) { throw 'Expected a pinned Craft revision.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'Craft NSIS headers'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          foreach ($file in 'NullsoftInstaller.nsi', 'process.nsh') {
+            Invoke-WebRequest "https://raw.githubusercontent.com/nextcloud/craft/$revision/bin/Packager/Nsis/$file" -OutFile (Join-Path $dir $file)
+          }
+          $compiler = Join-Path "${env:ProgramFiles(x86)}" 'NSIS/makensis.exe'
+          python -B admin/win/scripts/tests/smoke_nsis.py --makensis $compiler --template-dir $dir
+
   build:
+    needs: test-packaging
     if: >-
+      !inputs.packaging_smoke_only &&
       (github.event_name != 'workflow_dispatch' || inputs.installer_run_id == '') &&
       (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft))
     name: Windows Build and Test
@@ -161,11 +199,6 @@ jobs:
           
           runTests
 
-      - name: Test Windows packaging
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        run: python -B -m unittest discover -s admin/win/scripts/tests -p test_package_windows.py
-
       - name: Package unsigned x64 installer
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -184,7 +217,7 @@ jobs:
     name: Verify Windows installer
     needs: build
     if: >-
-      !cancelled() &&
+      !cancelled() && !inputs.packaging_smoke_only &&
       ((github.event_name == 'workflow_dispatch' && inputs.installer_run_id != '' && needs.build.result == 'skipped') ||
        (github.event_name != 'pull_request' && needs.build.result == 'success'))
     runs-on: windows-2022

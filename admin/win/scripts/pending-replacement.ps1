@@ -1,6 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+param([string]$Source, [string]$Destination)
+
+function Get-PendingMoves {
+    $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
+    try {
+        return ,$key.GetValue('PendingFileRenameOperations')
+    } finally {
+        $key.Dispose()
+    }
+}
+
 function Test-PendingReplacement {
     param([string[]]$Moves, [string]$Source, [string]$Destination)
 
@@ -14,4 +25,15 @@ function Test-PendingReplacement {
         }
     }
     return $false
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    if (!$Source -or !$Destination) { exit 20 }
+    try {
+        if (Test-PendingReplacement (Get-PendingMoves) $Source $Destination) { exit 10 }
+        exit 0
+    } catch {
+        Write-Error $_
+        exit 20
+    }
 }

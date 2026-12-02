@@ -3,7 +3,7 @@
 
 import importlib.util
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +16,8 @@ PACKAGING = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGING)
 
 TEMPLATE = r"""
+@{nsis_include_internal}
+@{nsis_include}
 !include "WordFunc.nsh"
 Section
   ExecWait '"$MultiUser.InstDir\uninstall.exe" /S _?=$MultiUser.InstDir'
@@ -55,6 +57,15 @@ class PackagingTests(unittest.TestCase):
             self.workspace, "target", self.workspace / "CraftMaster.py",
             self.workspace / "craftmaster.ini", "0123456789abcdef", self.workspace,
         )
+
+    def test_windows_template_keeps_native_quoted_paths_and_a_bom(self):
+        include = PureWindowsPath(r"D:\checkout with spaces", "\u6f22\u5b57", "NextcloudInstaller.nsh")
+        craft = PureWindowsPath(r"D:\Craft path\Nsis")
+        compiled = PACKAGING.configure_nsis(TEMPLATE, include, craft)
+        self.assertTrue(compiled.startswith("\ufeff"))
+        self.assertIn(f'!include "{include}"', compiled)
+        self.assertIn(f'!addincludedir "{craft}"', compiled)
+        self.assertNotIn("@{nsis_include", compiled)
 
     def test_artifact_comes_from_this_packaging_invocation(self):
         (self.output / "Nextcloud-stale.exe").write_bytes(b"old")

@@ -19,9 +19,12 @@ def replace_line(source, old, new):
     return result
 
 
-def configure_nsis(source, include):
+def configure_nsis(source, include, craft_includes):
+    pending_check = include.parent.parent / "scripts/pending-replacement.ps1"
     replacements = (
-        ('!include "WordFunc.nsh"', f'!include "WordFunc.nsh"\n!include "{include.as_posix()}"'),
+        ('@{nsis_include_internal}', f'!addincludedir "{craft_includes}"'),
+        ('@{nsis_include}', ''),
+        ('!include "WordFunc.nsh"', f'!include "WordFunc.nsh"\n!define NEXTCLOUD_PENDING_CHECK "{pending_check}"\n!include "{include}"'),
         (
             r"""ExecWait '"$MultiUser.InstDir\uninstall.exe" /S _?=$MultiUser.InstDir'""",
             '  !insertmacro NextcloudInstallPayload "@{dataPath}" "@{dataName}" "@{7za}"',
@@ -39,7 +42,8 @@ def configure_nsis(source, include):
     )
     for old, new in replacements:
         source = replace_line(source, old, new)
-    return source
+    # Craft retains the BOM while substituting variables in the final .nsi file.
+    return '\ufeff' + source.lstrip('\ufeff')
 
 
 def configure_blueprint(source):
@@ -70,7 +74,7 @@ def package(workspace, target, craft_master, config, commit, temp_root):
 
     original = blueprint.read_bytes()
     configured_blueprint = configure_blueprint(blueprint.read_text(encoding="utf-8"))
-    configured_nsis = configure_nsis(template.read_text(encoding="utf-8"), include)
+    configured_nsis = configure_nsis(template.read_text(encoding="utf-8"), include, template.parent)
     previous = installer_outputs(root / "tmp")
 
     with tempfile.TemporaryDirectory(prefix="nextcloud-nsis-", dir=temp_root) as temp:

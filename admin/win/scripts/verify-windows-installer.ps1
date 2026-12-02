@@ -69,15 +69,6 @@ function Get-DllHash([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
 }
 
-function Get-PendingMoves {
-    $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
-    try {
-        return ,$key.GetValue('PendingFileRenameOperations')
-    } finally {
-        $key.Dispose()
-    }
-}
-
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) {
     throw 'Run this verification with 64-bit PowerShell on Windows.'
 }
